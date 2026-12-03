@@ -18,6 +18,8 @@ export type ScheduleDay = {
   waitingForOrigin: number;
   needsReview: number;
   remainingCells: number;
+  pendingReplacements: number;
+  replacementCollisions: number;
 };
 
 export type Schedule = {
@@ -30,7 +32,7 @@ export type Schedule = {
 function matchesFilter(entry: VisitProgress, filter: ScheduleFilter): boolean {
   switch (filter) {
     case 'all': return true;
-    case 'field': return !entry.marked || entry.remaining > 0;
+    case 'field': return !entry.marked || entry.remaining > 0 || entry.replacements.needsAttention > 0;
     case 'review': return entry.outstandingReview > 0;
     case 'ready-to-file': return entry.stage === 'complete' && entry.archiveCount === 0;
     case 'filed': return entry.archiveCount > 0;
@@ -66,13 +68,18 @@ export function buildSchedule(plan: SurveyPlan, snapshot: Snapshot, query: Sched
     const date = entry.visit.observedOn;
     let day = groups.get(date);
     if (!day) {
-      day = { date, visits: [], waitingForOrigin: 0, needsReview: 0, remainingCells: 0 };
+      day = {
+        date, visits: [], waitingForOrigin: 0, needsReview: 0, remainingCells: 0,
+        pendingReplacements: 0, replacementCollisions: 0,
+      };
       groups.set(date, day);
     }
     day.visits.push(entry);
     day.waitingForOrigin += entry.marked ? 0 : 1;
     day.needsReview += entry.outstandingReview;
     day.remainingCells += entry.remaining;
+    day.pendingReplacements += entry.replacements.pending;
+    day.replacementCollisions += entry.replacements.collisions;
   }
   return { days: Array.from(groups.values()), matching: matching.length, eligible: eligible.length, byFilter };
 }

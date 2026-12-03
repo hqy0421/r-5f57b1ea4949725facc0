@@ -1,3 +1,4 @@
+import type { ReplacementView } from '../operations/replacements';
 import type { CampaignRollup } from '../coverage/dashboard';
 import type { RecordTrail } from './relationships';
 import type { RepeatPair, RepeatQuery } from '../quality/repeats';
@@ -92,4 +93,20 @@ export function evidenceTable(entries: readonly RecordTrail[]): string {
       citedBy.map((entry) => entry.id).join(' '), archivedIn.map((entry) => entry.id).join(' '),
     ])
   )));
+}
+
+export function replacementTable(views: readonly ReplacementView[]): string {
+  const columns = [
+    'request_id', 'visit_id', 'original_cell_id', 'backup_cell_id', 'status', 'effective',
+    'collision_key', 'requested_by', 'reason', 'requested_at',
+    'reviewer_id', 'decision_approved', 'review_note', 'reviewed_at',
+  ];
+  const rows = views.map((view) => [
+    view.id, view.visitId, view.originalCellId, view.backupCellId, view.status,
+    view.effective ? 'yes' : 'no', view.collisionKey ?? '', view.requestedBy, view.reason,
+    view.requestedAt, view.decision?.reviewerId ?? '',
+    view.decision ? (view.decision.approved ? 'approved' : 'rejected') : '',
+    view.decision?.note ?? '', view.decision?.enteredAt ?? '',
+  ]);
+  return encodeCsv(columns, rows);
 }

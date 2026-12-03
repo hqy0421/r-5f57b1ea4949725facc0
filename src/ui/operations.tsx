@@ -7,7 +7,7 @@ import { buildSchedule, type ScheduleFilter, type ScheduleQuery } from '../opera
 import { Action, Panel, Picker } from './controls';
 import { ui } from './theme';
 
-export type Destination = 'Origin' | 'Sample' | 'Review' | 'Archive';
+export type Destination = 'Origin' | 'Sample' | 'Review' | 'Archive' | 'Replacements';
 type OpenVisit = (visitId: string, destination: Destination) => void;
 
 const filters: readonly { id: ScheduleFilter; label: string }[] = [
@@ -82,6 +82,10 @@ export function OperationsScreen({ state, plan, onOpen }: {
     {result.schedule?.days.map((day) => <Panel key={day.date}>
       <Text style={ui.subtitle}>{day.date}</Text>
       <Text style={ui.text}>{day.remainingCells} unvisited cells · {day.needsReview} under review · {day.waitingForOrigin} origins missing</Text>
+      {(day.pendingReplacements > 0 || day.replacementCollisions > 0) &&
+        <Text accessibilityLiveRegion="polite" style={ui.notice}>
+          {day.pendingReplacements} replacement claim(s) awaiting review · {day.replacementCollisions} backup collision(s)
+        </Text>}
       {day.visits.map((entry) => <WorkCard key={entry.visit.id} entry={entry} onOpen={onOpen} />)}
     </Panel>)}
     {result.schedule?.matching === 0 && <Text style={ui.text}>No visits match those filters.</Text>}
@@ -90,14 +94,22 @@ export function OperationsScreen({ state, plan, onOpen }: {
 
 function WorkCard({ entry, onOpen }: { entry: VisitProgress; onOpen: OpenVisit }) {
   const id = entry.visit.id;
-  const next: Destination = !entry.marked ? 'Origin' : entry.outstandingReview > 0
-    ? 'Review' : entry.remaining > 0 ? 'Sample' : 'Archive';
+  const replacementAttention = entry.replacements.needsAttention > 0 || entry.replacements.collisions > 0;
+  const next: Destination = !entry.marked ? 'Origin'
+    : replacementAttention ? 'Replacements'
+    : entry.outstandingReview > 0 ? 'Review'
+    : entry.remaining > 0 ? 'Sample'
+    : 'Archive';
   return <View style={ui.separator}>
     <Text style={ui.bold}>{entry.siteLabel} · {entry.visit.label}</Text>
     <Text style={ui.text}>{id} · {progressLabel(entry.stage)}</Text>
     <Text style={ui.text}>
       {entry.complete} effective · {entry.remaining} missing · {entry.outstandingReview} unresolved
     </Text>
+    {entry.replacements.requests > 0 && <Text style={replacementAttention ? ui.notice : ui.text}>
+      Replacements · {entry.replacements.approved} active · {entry.replacements.pending} pending
+      {entry.replacements.collisions > 0 ? ` · ${entry.replacements.collisions} collision(s)` : ''}
+    </Text>}
     <Text style={ui.text}>{entry.rawRecords} raw records · {entry.archiveCount} archived reports</Text>
     {entry.layers.map((layer) => <Text key={layer.id} style={ui.text}>
       {layer.label} · {layer.effective}/{layer.planned} effective · {layer.unresolved} unresolved

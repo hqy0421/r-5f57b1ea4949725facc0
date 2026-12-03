@@ -39,13 +39,17 @@ export function LayoutScreen({ plan, state, visitId, onSample, onError }: {
   const [scope, setScope] = useState<RouteScope>('missing');
   const [start, setStart] = useState('*');
   const map = useMemo(() => buildSurveyMap(plan, state, visitId), [plan, state, visitId]);
-  const filtered = layer === '*' ? map.points : map.groups.find((item) => item.id === layer)?.points ?? [];
+  // Slot points always carry slotId and sit at the final effective cell after an
+  // approved replacement; backupPoints are the still-unassigned pre-listed pool.
+  const slotPoints = layer === '*' ? map.points : map.points.filter((point) => point.stratumId === layer);
+  const poolPoints = layer === '*' ? map.backupPoints : map.backupPoints.filter((point) => point.stratumId === layer);
+  const filtered = [...slotPoints, ...poolPoints];
   const current = filtered.find((point) => point.id === selected) ?? filtered[0];
   const selectedGroup = map.groups.find((group) => group.id === layer);
   const progress = {
-    effective: filtered.filter((point) => point.status === 'observed' || point.status === 'reviewed').length,
-    missing: filtered.filter((point) => point.status === 'missing').length,
-    unresolved: filtered.filter((point) => point.status === 'conflict').length,
+    effective: slotPoints.filter((point) => point.status === 'observed' || point.status === 'reviewed').length,
+    missing: slotPoints.filter((point) => point.status === 'missing').length,
+    unresolved: slotPoints.filter((point) => point.status === 'conflict').length,
   };
   const route = useMemo(() => walkOrder(map.points, scope, start === '*' ? undefined : start,
     layer === '*' ? undefined : layer), [layer, map.points, scope, start]);
@@ -65,7 +69,10 @@ export function LayoutScreen({ plan, state, visitId, onSample, onError }: {
           .catch((error: unknown) => onError(error instanceof Error ? error.message : 'Unable to share the layout.'));
       }} />
       {current && <>
-        <Picker label="Cell" choices={filtered.map((point) => ({ id: point.id, label: point.id }))}
+        <Picker label="Cell" choices={filtered.map((point) => ({
+          id: point.id,
+          label: `${point.id}${point.slotId && point.slotId !== point.id ? ` (slot ${point.slotId})` : ''}${!point.slotId && point.role === 'backup' ? ' · backup' : ''}`,
+        }))}
           value={current.id} onChange={setSelected} />
         <SelectedPoint point={current} />
         <Action label={`Open ${current.id} for sampling`} disabled={!map.recorded}
@@ -110,6 +117,7 @@ function FieldDiagram({ map, filtered, current, onSelect }: {
         const point = group.points.find((item) => item.id === current?.id) ?? group.points[0]!;
         const label = group.points.length > 1 ? `${group.points.length} cells` : point.id;
         const caption = group.points.map((item) => item.id).join(', ');
+        const poolBackup = point.role === 'backup' && !point.slotId;
         return <Pressable key={caption} accessibilityRole="button" accessibilityLabel={caption}
           accessibilityState={{ selected: point.id === current?.id }}
           onPress={() => {
@@ -119,14 +127,19 @@ function FieldDiagram({ map, filtered, current, onSelect }: {
           style={[styles.marker, {
             left: `${group.x}%`,
             top: `${group.y}%`,
-            backgroundColor: colours[point.status],
+            backgroundColor: poolBackup ? palette.white : colours[point.status],
+            borderColor: poolBackup ? palette.ochre : palette.white,
           }, point.id === current?.id && styles.active]}>
-          <Text style={styles.markerText}>{label}</Text>
+          <Text style={[styles.markerText, poolBackup && styles.poolMarkerText]}>{label}</Text>
         </Pressable>;
       })}
     </View>
     <Text style={ui.text}>
       Planned extent {map.metresAcross.toFixed(1)} × {map.metresTall.toFixed(1)} m · {map.occupied} distinct positions
+    </Text>
+    <Text style={ui.text}>
+      Solid markers are planned slots shown at their final effective cell after an approved replacement;
+      hollow ochre markers are pre-listed backup cells not yet assigned to a slot.
     </Text>
     {map.points.length > map.occupied &&
       <Text style={ui.text}>Several cells share a position. Tap its marker to cycle through them.</Text>}
@@ -137,8 +150,14 @@ function SelectedPoint({ point }: { point: MapPoint }) {
   const text = point.latitude == null || point.longitude == null
     ? 'Absolute position unavailable'
     : `Latitude ${point.latitude.toFixed(6)} · Longitude ${point.longitude.toFixed(6)}`;
+  const provenance = point.slotId && point.slotId !== point.id
+    ? `Planned slot ${point.slotId} is estimated from this backup cell${point.replacementId ? ` via ${point.replacementId}` : ''}.`
+    : point.role === 'backup'
+      ? 'Pre-listed same-stratum backup cell, not currently assigned to a slot.'
+      : 'Planned sample cell.';
   return <View style={ui.separator}>
     <Text style={ui.bold}>{point.id} · {labels[point.status]}</Text>
+    <Text style={ui.text}>{provenance}</Text>
     <Text style={ui.text}>{directionForRoute({ eastM: 0, northM: 0 }, point)} from plan origin</Text>
     <Text style={ui.text}>{text}</Text>
   </View>;
@@ -173,4 +192,5 @@ const styles = StyleSheet.create({
   },
   active: { borderColor: palette.ink, zIndex: 1 },
   markerText: { color: palette.white, fontWeight: '700' },
+  poolMarkerText: { color: palette.ochre },
 });

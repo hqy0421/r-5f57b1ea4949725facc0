@@ -20,8 +20,8 @@ export function recordObservation(
   plan: SurveyPlan, roster: readonly Observer[], registers: readonly Taxonomy[],
   origins: readonly Origin[], draft: ObservationDraft, id: string, enteredAt: string,
 ): Observation {
-  const { visit, quadrat, cells } = visitLayout(plan, draft.visitId);
-  requiredById(cells, draft.cellId, 'cell in this quadrat');
+  const { visit, quadrat, allCells } = visitLayout(plan, draft.visitId);
+  requiredById(allCells, draft.cellId, 'cell in this quadrat');
   const origin = origins.find((candidate) => candidate.quadratId === quadrat.id);
   if (!origin) throw new Error('Mark the quadrat origin before recording an observation.');
   requireQualified(roster, draft.observerId, 'observer', visit.observedOn);

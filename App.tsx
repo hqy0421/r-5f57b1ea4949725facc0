@@ -2,16 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StatusBar, Text, View, Pressable, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
-import { FIELD_PLAN, requiredById } from './src/design/plan';
+import { FIELD_PLAN, quadratAllCells, requiredById } from './src/design/plan';
 import { SurveyJournal, type Snapshot } from './src/journal/survey';
 import { SQLiteJournal } from './src/journal/sqlite';
 import { installTraining } from './src/journal/training';
+import { seedRainScenario } from './src/journal/replacement-demo';
 import { Action, Panel, Picker } from './src/ui/controls';
 import { MarkingScreen } from './src/ui/marking';
 import { SamplingScreen } from './src/ui/sampling';
 import { ReviewScreen } from './src/ui/review';
 import { ReportingScreen } from './src/ui/reporting';
 import { OperationsScreen, type Destination } from './src/ui/operations';
+import { ReplacementsScreen } from './src/ui/replacements';
 import { LayoutScreen } from './src/ui/layout';
 import { EvidenceScreen } from './src/ui/evidence';
 import { CalibrationScreen } from './src/ui/calibration';
@@ -23,6 +25,7 @@ import { palette, ui } from './src/ui/theme';
 const tabs = ['Origin', 'Sample', 'Review', 'Archive', 'Tools'] as const;
 const tools = [
   { id: 'worklist', label: 'Worklist' },
+  { id: 'replacements', label: 'Replacements' },
   { id: 'layout', label: 'Layout' },
   { id: 'evidence', label: 'Evidence' },
   { id: 'calibration', label: 'Calibration' },
@@ -110,7 +113,12 @@ function FieldNotebook() {
     setInitialCell(undefined);
     setQuadrat(next.quadratId);
     setVisit(next.id);
-    setTab(destination);
+    if (destination === 'Replacements') {
+      setTool('replacements');
+      setTab('Tools');
+    } else {
+      setTab(destination);
+    }
     setNotice('');
   }
 
@@ -152,7 +160,7 @@ function FieldNotebook() {
         </Panel>}
         {tab === 'Origin' && <MarkingScreen key={quadratId} quadrat={quadrat} origin={origin} busy={busy}
           onMark={(fix) => { void run(() => journal.mark(snapshot.revision, quadratId, fix), 'Quadrat origin saved.'); }} />}
-        {tab === 'Sample' && <SamplingScreen key={visitId} visit={visit} cells={quadrat.cells}
+        {tab === 'Sample' && <SamplingScreen key={visitId} visit={visit} cells={quadratAllCells(quadrat)}
           state={snapshot} journal={journal} busy={busy} initialCell={initialCell}
           onSave={(draft) => run(() => journal.observe(snapshot.revision, draft), 'Observation saved.')} />}
         {tab === 'Review' && <ReviewScreen key={visitId} visitId={visitId} state={snapshot} journal={journal} busy={busy}
@@ -166,6 +174,17 @@ function FieldNotebook() {
               onChange={(id) => { setTool(id); setNotice(''); }} />
           </Panel>
           {tool === 'worklist' && <OperationsScreen state={snapshot} plan={journal.plan} onOpen={openVisit} />}
+          {tool === 'replacements' && <ReplacementsScreen key={visitId} plan={journal.plan} state={snapshot}
+            journal={journal} busy={busy} visitId={visitId} onError={setNotice} onOpenVisit={openVisit}
+            onRequest={(draft) => run(() => journal.requestReplacement(snapshot.revision, draft),
+              'Replacement claim saved — coverage stays on the original cell until review.')}
+            onDecide={(draft) => run(() => journal.decideReplacement(snapshot.revision, draft),
+              'Replacement review recorded.')}
+            onSeedDemo={() => run(async () => {
+              await seedRainScenario(journal);
+              setQuadrat('Q01');
+              setVisit('Q01-A');
+            }, 'Rain replacement scenario loaded for Q01-A.')} />}
           {tool === 'layout' && <LayoutScreen key={visitId} state={snapshot} plan={journal.plan} visitId={visitId}
             onError={setNotice} onSample={(id) => { setInitialCell(id); setTab('Sample'); }} />}
           {tool === 'evidence' && <EvidenceScreen key={visitId} state={snapshot} rows={snapshot.rows} plan={journal.plan}

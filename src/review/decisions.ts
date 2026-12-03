@@ -31,29 +31,34 @@ function conflicts(a: Observation, b: Observation, plan: SurveyPlan): string[] {
   });
 }
 
+export function evaluateCell(
+  plan: SurveyPlan, cellId: string, entries: readonly Observation[], allDecisions: readonly Decision[],
+): CellReview {
+  const decisions = allDecisions.filter((item) => item.cellId === cellId);
+  const candidates = new Set<string>();
+  entries.forEach((a, index) => {
+    for (const b of entries.slice(index + 1)) {
+      if (a.observerId !== b.observerId) conflicts(a, b, plan).forEach((taxon) => candidates.add(taxon));
+    }
+  });
+  const conflictTaxa = plan.targetTaxa.filter((taxon) => candidates.has(taxon));
+  // Journal order is authoritative. A later observation changes the decision's evidence set.
+  const latest = decisions.at(-1);
+  const decision = latest?.observationIds.length === entries.length &&
+    latest.observationIds.every((id, index) => id === entries[index]?.id) ? latest : undefined;
+  const effective = conflictTaxa.length === 0 ? entries[0]
+    : entries.find((item) => item.id === decision?.chosenId);
+  return { cellId, observations: entries, conflictTaxa, effective, decision };
+}
+
 export function evaluateVisit(
   plan: SurveyPlan, visitId: string, allObservations: readonly Observation[], allDecisions: readonly Decision[],
 ): CellReview[] {
   const { cells } = visitLayout(plan, visitId);
   const observations = allObservations.filter((item) => item.visitId === visitId);
   const decisions = allDecisions.filter((item) => item.visitId === visitId);
-  return cells.map(({ id: cellId }) => {
-    const entries = observations.filter((item) => item.cellId === cellId);
-    const candidates = new Set<string>();
-    entries.forEach((a, index) => {
-      for (const b of entries.slice(index + 1)) {
-        if (a.observerId !== b.observerId) conflicts(a, b, plan).forEach((taxon) => candidates.add(taxon));
-      }
-    });
-    const conflictTaxa = plan.targetTaxa.filter((taxon) => candidates.has(taxon));
-    // Journal order is authoritative. A later observation changes the decision's evidence set.
-    const latest = decisions.filter((item) => item.cellId === cellId).at(-1);
-    const decision = latest?.observationIds.length === entries.length &&
-      latest.observationIds.every((id, index) => id === entries[index]?.id) ? latest : undefined;
-    const effective = conflictTaxa.length === 0 ? entries[0]
-      : entries.find((item) => item.id === decision?.chosenId);
-    return { cellId, observations: entries, conflictTaxa, effective, decision };
-  });
+  return cells.map(({ id: cellId }) =>
+    evaluateCell(plan, cellId, observations.filter((item) => item.cellId === cellId), decisions));
 }
 
 export function approveDecision(

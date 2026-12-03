@@ -13,6 +13,8 @@ const kinds: { id: Kind; label: string }[] = [
   { id: 'origin', label: 'Origins' },
   { id: 'observation', label: 'Readings' },
   { id: 'decision', label: 'Reviews' },
+  { id: 'replacement', label: 'Replacement requests' },
+  { id: 'replacement-decision', label: 'Replacement reviews' },
   { id: 'archive', label: 'Archives' },
 ];
 const viewChoices = [{ id: 'history', label: 'Chronology' }, { id: 'trail', label: 'Record trail' }];
@@ -94,7 +96,8 @@ function Trail({ plan, state, names, roster, visitId, onError }: NamedEvidence) 
   const [observerId, setObserver] = useState('*');
   const [cited, setCited] = useState('*');
   const [visible, setVisible] = useState(10);
-  const { cells } = visitLayout(plan, visitId);
+  const { allCells: cells, strata } = visitLayout(plan, visitId);
+  const stratumLabel = (id: string) => strata.find((stratum) => stratum.id === id)?.label ?? id;
   const records = inspectionTrail(plan, state, {
     visitId,
     cellId: cellId === '*' ? undefined : cellId,
@@ -103,7 +106,9 @@ function Trail({ plan, state, names, roster, visitId, onError }: NamedEvidence) 
   });
   return <>
     <Panel>
-      <Picker label="Cell" choices={[ANY, ...cells.map(({ id }) => ({ id, label: id }))]}
+      <Picker label="Cell (planned + pre-listed backups)" choices={[ANY, ...cells.map((cell) => ({
+        id: cell.id, label: `${cell.id} · ${stratumLabel(cell.stratumId)}`,
+      }))]}
         onChange={(id) => { setCell(id); setVisible(10); }} value={cellId} />
       <Picker label="Observer" choices={[ANY, ...roster.filter((observer) => observer.role === 'observer')
         .map(({ id, name }) => ({ id, label: name }))]}

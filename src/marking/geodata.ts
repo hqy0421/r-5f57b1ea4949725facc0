@@ -13,6 +13,8 @@ type Feature = {
     status: string;
     east_m: number;
     north_m: number;
+    role?: string;
+    slot?: string;
   };
 };
 
@@ -39,6 +41,8 @@ export function fieldGeoJson(map: SurveyMap, visitId: string, points: readonly M
         status: point.status,
         east_m: point.eastM,
         north_m: point.northM,
+        role: point.role,
+        ...(point.slotId ? { slot: point.slotId } : {}),
       },
     };
   });

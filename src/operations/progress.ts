@@ -1,18 +1,32 @@
 import { visitLayout, type SurveyPlan, type Visit } from '../design/plan';
 import type { Snapshot } from '../journal/survey';
-import { evaluateVisit } from '../review/decisions';
+import {
+  buildReplacementBoard,
+  evaluateVisitSlots,
+  type ReplacementStatus,
+  type ReplacementView,
+} from './replacements';
 
 export type CellStage = 'missing' | 'conflict' | 'observed' | 'reviewed';
 export type VisitStage = 'unmarked' | 'ready' | 'collecting' | 'needs-review' | 'complete';
 export type FieldCell = {
+  /** Stable planned slot id (the original cell). */
   id: string;
   stratumId: string;
   stage: CellStage;
+  /** Records at the currently effective cell (the approved backup after a swap). */
   records: number;
   observerIds: readonly string[];
   conflictTaxa: readonly string[];
   effectiveId?: string;
   decisionId?: string;
+  /** Cell actually feeding this slot: the approved backup, otherwise the original. */
+  effectiveCellId: string;
+  replaced: boolean;
+  replacementId?: string;
+  replacementStatus?: ReplacementStatus;
+  /** Open replacement claims targeting this slot that have not been approved. */
+  pendingReplacements: readonly ReplacementView[];
 };
 
 export type FieldLayer = {
@@ -23,6 +37,17 @@ export type FieldLayer = {
   effective: number;
   unresolved: number;
   missing: number;
+};
+
+export type ReplacementProgress = {
+  requests: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+  collisions: number;
+  collidingIds: readonly string[];
+  /** Requests awaiting the lead's review or blocked by a collision. */
+  needsAttention: number;
 };
 
 export type VisitProgress = {
@@ -37,37 +62,61 @@ export type VisitProgress = {
   archiveCount: number;
   cells: FieldCell[];
   layers: FieldLayer[];
+  replacements: ReplacementProgress;
 };
 
 export function inspectProgress(plan: SurveyPlan, state: Snapshot, visitId: string): VisitProgress {
   const { visit, quadrat, cells, strata } = visitLayout(plan, visitId);
-  const evaluations = evaluateVisit(plan, visitId, state.observations, state.decisions);
-  const byCell = new Map(evaluations.map((entry) => [entry.cellId, entry]));
+  const slots = evaluateVisitSlots(plan, visitId, state.observations, state.decisions, state);
+  const board = buildReplacementBoard(state, visitId);
+  const pendingByOriginal = new Map<string, ReplacementView[]>();
+  for (const view of board.pending) {
+    const list = pendingByOriginal.get(view.originalCellId) ?? [];
+    list.push(view);
+    pendingByOriginal.set(view.originalCellId, list);
+  }
   const marked = state.origins.some((origin) => origin.quadratId === quadrat.id);
-  const mapped = cells.map(({ id, stratumId }): FieldCell => {
-    const row = byCell.get(id);
-    const records = row?.observations ?? [];
-    const stage = classCell(records.length, !!row?.effective, !!row?.decision);
+  const stratumBySlot = new Map(cells.map((cell) => [cell.id, cell.stratumId]));
+  const mapped = slots.map((slot): FieldCell => {
+    const { slotId, effectiveCellId, replacement, review } = slot;
+    const records = review.observations;
+    const stage = classCell(records.length, !!review.effective, !!review.decision);
     return {
-      id,
-      stratumId,
+      id: slotId,
+      stratumId: stratumBySlot.get(slotId) ?? '',
       stage,
       records: records.length,
       observerIds: Array.from(new Set(records.map((record) => record.observerId))),
-      conflictTaxa: row?.conflictTaxa ?? [],
-      effectiveId: row?.effective?.id,
-      decisionId: row?.decision?.id,
+      conflictTaxa: review.conflictTaxa,
+      effectiveId: review.effective?.id,
+      decisionId: review.decision?.id,
+      effectiveCellId,
+      replaced: !!replacement,
+      replacementId: replacement?.id,
+      replacementStatus: replacement?.status,
+      pendingReplacements: pendingByOriginal.get(slotId) ?? [],
     };
   });
   const layers = strata.map(({ id, label }) => summarizeLayer(id, label, mapped));
   const complete = layers.reduce((total, layer) => total + layer.effective, 0);
   const remaining = layers.reduce((total, layer) => total + layer.missing, 0);
   const outstandingReview = layers.reduce((total, layer) => total + layer.unresolved, 0);
-  const rawRecords = mapped.reduce((total, cell) => total + cell.records, 0);
+  // Every saved reading for the visit counts as field effort, including readings
+  // at original cells retained after a swap and at pre-listed backups.
+  const rawRecords = state.observations.filter((record) => record.visitId === visitId).length;
+  const replacementProgress: ReplacementProgress = {
+    requests: board.views.length,
+    pending: board.pending.length,
+    approved: board.views.filter((view) => view.status === 'approved').length,
+    rejected: board.views.filter((view) => view.status === 'rejected').length,
+    collisions: board.collisions.length,
+    collidingIds: Array.from(new Set(board.colliding.map((view) => view.id))),
+    needsAttention: board.pending.length,
+  };
   return {
     visit,
     siteLabel: quadrat.label,
-    stage: classifyVisit(marked, rawRecords, remaining, outstandingReview),
+    stage: classifyVisit(marked, rawRecords, remaining, outstandingReview, replacementProgress.needsAttention),
     marked,
     complete,
     remaining,
@@ -76,6 +125,7 @@ export function inspectProgress(plan: SurveyPlan, state: Snapshot, visitId: stri
     archiveCount: state.archives.filter((archive) => archive.coverage.visitId === visitId).length,
     cells: mapped,
     layers,
+    replacements: replacementProgress,
   };
 }
 
@@ -101,9 +151,12 @@ function summarizeLayer(id: string, label: string, cells: readonly FieldCell[]):
   };
 }
 
-function classifyVisit(marked: boolean, records: number, missing: number, disputes: number): VisitStage {
+function classifyVisit(
+  marked: boolean, records: number, missing: number, disputes: number, replacementsPending: number,
+): VisitStage {
   if (!marked) return 'unmarked';
   if (disputes > 0) return 'needs-review';
+  if (replacementsPending > 0) return 'collecting';
   if (records === 0) return 'ready';
   return missing > 0 ? 'collecting' : 'complete';
 }

@@ -43,6 +43,12 @@ export function describeHistory(
   const visitSites = new Map(plan.visits.map((visit) => [visit.id, visit.quadratId]));
   const siteNames = new Map(plan.quadrats.map((quadrat) => [quadrat.id, quadrat.label]));
   const memberNames = new Map(roster.map((member) => [member.id, member.name]));
+  const replacementOrigins = new Map<string, string>();
+  for (const row of rows) {
+    if (row.event.kind === 'replacement') {
+      replacementOrigins.set(row.event.data.id, row.event.data.originalCellId);
+    }
+  }
   const words = (query.search ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   const pageSize = query.limit ?? 30;
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200) {
@@ -55,7 +61,7 @@ export function describeHistory(
     if (query.fromRevision != null && row.revision < query.fromRevision) break;
     if (query.throughRevision != null && row.revision > query.throughRevision) continue;
     if (!query.kinds.includes(row.event.kind)) continue;
-    const entry = describe(row, visitSites);
+    const entry = describe(row, visitSites, replacementOrigins);
     if (query.visitId && entry.visitId !== query.visitId
       && !(entry.kind === 'origin' && entry.quadratId === visitSites.get(query.visitId))) continue;
     if (query.quadratId && entry.quadratId !== query.quadratId) continue;
@@ -78,7 +84,10 @@ export function describeHistory(
   return { entries, matching, nextThrough: matching > entries.length ? entries.at(-1)!.revision - 1 : undefined };
 }
 
-function describe(row: Row, visitSites: ReadonlyMap<string, string>): HistoryEntry {
+function describe(
+  row: Row, visitSites: ReadonlyMap<string, string>,
+  replacementOrigins: ReadonlyMap<string, string>,
+): HistoryEntry {
   const { event, revision } = row;
   const base = { revision, kind: event.kind, id: event.data.id };
   switch (event.kind) {
@@ -123,6 +132,35 @@ function describe(row: Row, visitSites: ReadonlyMap<string, string>): HistoryEnt
         date: enteredAt,
         title: 'Cell review recorded',
         details: [`Selected ${chosenId}`, reason, `Reviewed ${observationIds.join(', ')}`],
+      };
+    }
+    case 'replacement': {
+      const { visitId, originalCellId, backupCellId, requestedBy, reason, requestedAt } = event.data;
+      return {
+        ...base,
+        visitId,
+        cellId: originalCellId,
+        quadratId: visitSites.get(visitId),
+        actor: requestedBy,
+        date: requestedAt,
+        title: 'Cell replacement requested',
+        details: [
+          `${originalCellId} → backup ${backupCellId} (same stratum)`,
+          reason,
+        ],
+      };
+    }
+    case 'replacement-decision': {
+      const { replacementId, visitId, reviewerId, approved, note, enteredAt } = event.data;
+      return {
+        ...base,
+        visitId,
+        cellId: replacementOrigins.get(replacementId),
+        quadratId: visitSites.get(visitId),
+        actor: reviewerId,
+        date: enteredAt,
+        title: approved ? 'Cell replacement approved' : 'Cell replacement rejected',
+        details: [`Request ${replacementId}`, note],
       };
     }
     case 'archive': {

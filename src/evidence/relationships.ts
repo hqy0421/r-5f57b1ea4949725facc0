@@ -1,7 +1,7 @@
 import type { Snapshot } from '../journal/survey';
 import type { Observation } from '../observations/readings';
-import type { SurveyPlan } from '../design/plan';
-import { evaluateVisit } from '../review/decisions';
+import { quadratAllCells, visitLayout, type SurveyPlan } from '../design/plan';
+import { evaluateCell } from '../review/decisions';
 
 export type ObservationRole = 'effective' | 'retained-repeat' | 'awaiting-review';
 export type RecordTrail = {
@@ -22,8 +22,13 @@ export type TrailQuery = {
 
 export function inspectionTrail(plan: SurveyPlan, state: Snapshot, query: TrailQuery): RecordTrail[] {
   const { visitId, cellId, observerId } = query;
-  const cells = evaluateVisit(plan, visitId, state.observations, state.decisions);
+  const { quadrat } = visitLayout(plan, visitId);
+  const visitObservations = state.observations.filter((item) => item.visitId === visitId);
   const decisions = state.decisions.filter((decision) => decision.visitId === visitId);
+  // Trace planned slots AND pre-listed backups so readings at both the original
+  // and the replacement cell remain queryable after a swap.
+  const cells = quadratAllCells(quadrat).map((cell) =>
+    evaluateCell(plan, cell.id, visitObservations.filter((item) => item.cellId === cell.id), decisions));
   const origins = new Set(state.origins.map((origin) => origin.id));
   const references = archiveReferences(state, visitId);
   return cells.flatMap((cell) => {

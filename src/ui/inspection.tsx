@@ -83,6 +83,7 @@ function Issue({ issue, expanded, onToggle, onOpen }: {
 }
 
 function destinationFor(issue: InspectionIssue): Destination {
+  if (issue.code.startsWith('replacement-')) return 'Replacements';
   if (issue.area === 'filing') return 'Archive';
   if (issue.area === 'review') return 'Review';
   return issue.code === 'unmarked' ? 'Origin' : 'Sample';
