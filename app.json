@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "QuadratField",
+    "slug": "quadratfield",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "org.quadratfield.survey"
+    },
+    "ios": {
+      "bundleIdentifier": "org.quadratfield.survey"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow QuadratField to record the origin of your survey quadrat."
+        }
+      ],
+      "expo-sqlite"
+    ]
+  }
+}
